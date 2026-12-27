@@ -1,0 +1,14 @@
+# Rust test binaries and build output
+/tests
+/target
+*.o
+*.rlib
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

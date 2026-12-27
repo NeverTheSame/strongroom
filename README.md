@@ -136,4 +136,6 @@ Everything in the "Planned" box does not exist yet.
 - SHA-256 is hand-written and unaudited.
 - Do not use this for real data.
 
+Where this could fit and what to do next: [docs/market.md](docs/market.md).
+
 MIT licence. See [LICENSE](LICENSE).

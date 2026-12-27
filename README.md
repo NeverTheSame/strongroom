@@ -7,9 +7,10 @@ Can you prove that a log entry is still exactly what was written, without readin
 Strongroom is meant to become a tamper-evident archive for log events. Today it is only the small core of that idea.
 
 - It turns a list of events into one 32-byte fingerprint, called the root.
-- It builds a short proof that one event is in that list.
-- It checks such a proof against a root, and rejects a changed event, a changed proof or a wrong position.
-- It does not store anything yet. There is no server, no file format and no command-line tool.
+- It builds and checks a short proof that one event is in that list.
+- It builds and checks a short proof that a newer log still starts with the older log, unchanged.
+- It writes a log's size and root as three lines of text, called a checkpoint. The checkpoint is **not signed**.
+- It does not store anything yet. There is no server and no log file.
 
 ## How it works
 
@@ -49,6 +50,33 @@ The root `b85fa09c` is the one you kept. A rewritten archive has a different roo
 
 This only helps if you keep the old root somewhere the writer cannot change. Signed checkpoints, which do that properly, are not built yet.
 
+## The old log is a prefix of the new one
+
+You saved the root when the log had 3 events. Now it has 7. A consistency proof shows that the first 3 events are still the same, in the same order.
+
+```
+old log   [0 1 2]            root 72e0d175   (you kept this)
+new log   [0 1 2 3 4 5 6]    root b41d61b2
+           ^^^^^
+           same events: the proof is accepted
+
+rewritten [X 1 2 3 4 5 6]    root 9080e0f8
+           ^
+           event 0 changed: no proof leads from 72e0d175 to 9080e0f8
+```
+
+The proof is four hashes, not the whole log ([RFC 9162, section 2.1.4](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1.4)). Take each size together with its root from a checkpoint you trust. The check alone does not prove the new size: some proofs also pass with a different one.
+
+A checkpoint looks like this. It follows the body of the [C2SP tlog-checkpoint](https://c2sp.org/tlog-checkpoint) format. It has no signature lines, and the parser accepts exactly these three lines.
+
+```
+example.com/strongroom
+7
+tB1hsuDNzm6A+zectuO70A/7f7O6qCUZXvH4oOkWvX8=
+```
+
+Because nothing is signed, anyone can write a checkpoint. It is only as trustworthy as the place you got it from.
+
 ## Try it
 
 You need `rustc`, `python3` and `sh`. Run these from the repository folder. The output below is from macOS with rustc 1.96.0 and Python 3.9.6. Test order and timing vary between runs.
@@ -56,26 +84,36 @@ You need `rustc`, `python3` and `sh`. Run these from the repository folder. The 
 ```
 $ sh checks/rust_compat.sh
 merkle_ref: ok, sizes 1..64, 2080 proofs verify and every tamper is rejected, RFC 2.1.5 example holds, 1024 single-bit flips rejected
+merkle_ref: ok, 2080 consistency pairs verify and forged history is rejected, 1280 single-bit flips rejected, 12 malformed checkpoints rejected
 
-running 9 tests
+running 16 tests
+test tests::checkpoint_round_trip ... ok
 test tests::one_leaf_tree_is_its_own_root ... ok
 test tests::sha256_nist_56_bytes ... ok
+test tests::consistency_edge_cases ... ok
 test tests::sha256_nist_empty ... ok
 test tests::sha256_nist_abc ... ok
+test tests::malformed_checkpoints_are_rejected ... ok
 test tests::tampered_leaf_is_rejected ... ok
+test tests::rfc_consistency_examples ... ok
 test tests::tampered_proof_step_is_rejected ... ok
+test tests::swapped_roots_are_rejected ... ok
 test tests::wrong_index_is_rejected ... ok
 test tests::seven_leaf_tree_verifies_every_leaf ... ok
+test tests::rewritten_history_is_rejected ... ok
 test compat::every_single_bit_flip_of_one_proof_is_rejected ... ok
+test tests::every_bit_flip_of_one_consistency_proof_is_rejected ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-ok: 9 rustc tests passed, 1024 single-bit flips of one proof rejected, 2080 roots and proofs identical to checks/merkle_ref.py
+ok: 16 rustc tests passed, 1024 single-bit flips of one proof rejected, 2080 roots and proofs identical to checks/merkle_ref.py
+ok: 2080 consistency proofs and 64 checkpoints identical to checks/merkle_ref.py
 ```
 
 ```
 $ python3 checks/merkle_ref.py
 merkle_ref: ok, sizes 1..64, 2080 proofs verify and every tamper is rejected, RFC 2.1.5 example holds, 1024 single-bit flips rejected
+merkle_ref: ok, 2080 consistency pairs verify and forged history is rejected, 1280 single-bit flips rejected, 12 malformed checkpoints rejected
 ```
 
 ```
@@ -94,15 +132,36 @@ one byte of event 5 changed: "event 5" -> "dvent 5"
   verify, new proof, old root    False
 ```
 
+```
+$ python3 checks/merkle_ref.py --consistency 3 7
+old log: 3 events, new log: 7 events
+  old root              72e0d17598d40c143f14ebfb05e2c5c4ddd6bebf165f3569443ac4695887d302
+  new root              b41d61b2e0cdce6e80fb379cb6e3bbd00ffb7fb3baa825195ef1f8a0e916bd7f
+  proof step 0          9b0b2f1d58bf086890b4146f09efa42ca13e525aa03393921560c5814ff53088
+  proof step 1          80b29edd0e34b87ae52eb22cc1b7c798088abbd8017f7646d15f9a571d2bf0e7
+  proof step 2          9597a008c399108ddc67f881629dfbda16be63fcb74b42892f749dde08d3364a
+  proof step 3          031520cca752afa6745ca8e067ab355250da4388bd5a17a84f7658b6de20de19
+  old is a prefix       True
+event 0 rewritten to "dvent 0", new proof built from the rewritten log
+  rewritten root        9080e0f8f7075b2756aebed81af4e406c2d5e38b64d7c643a771d369a9d59fe3
+  old is a prefix       False
+checkpoint of the new log:
+example.com/strongroom
+7
+tB1hsuDNzm6A+zectuO70A/7f7O6qCUZXvH4oOkWvX8=
+```
+
 ## What checks what
 
 These are tests. They try many inputs, not all inputs. The Rust and the Python were written by the same author from the same RFC, so a shared misreading would pass.
 
 | Check | What it shows | Where |
 |---|---|---|
-| Inline tests | Three NIST SHA-256 vectors, one-leaf and 7-leaf trees, tampered leaf, tampered proof, wrong index | `src/lib.rt` |
-| Python reference | Written separately from the RFC with `hashlib`. Rust and Python give identical roots and proofs for sizes 1 to 64, every leaf | `checks/merkle_ref.py` |
-| Bit-flip sweep | All 1024 single-bit changes to one proof (13 events, event 5) are rejected | `checks/rust_compat.sh` |
+| Inline tests | NIST SHA-256 vectors, inclusion and consistency cases, the RFC's 7-leaf consistency examples, edge cases, rewritten history, swapped roots, malformed checkpoints | `src/lib.rt` |
+| Python reference | Written separately from the RFC. Identical roots and inclusion proofs for sizes 1 to 64 | `checks/merkle_ref.py` |
+| Consistency comparison | Identical and accepted proofs for all 2080 pairs of sizes 1 <= m <= n <= 64 | `checks/rust_compat.sh` |
+| Checkpoint comparison | Byte-identical checkpoints for sizes 1 to 64, and each parses back | `checks/rust_compat.sh` |
+| Bit-flip sweeps | Every single-bit change to one inclusion proof (13 events, event 5) and one consistency proof (5 to 13 events) is rejected | `src/lib.rt`, `checks/rust_compat.sh` |
 | Rattle | Not run | none |
 
 ## Roadmap
@@ -112,9 +171,11 @@ graph LR
     subgraph Built
         A["SHA-256"] --> B["Merkle tree root"]
         B --> C["Inclusion proofs"]
+        B --> I["Consistency proofs"]
+        I --> J["Unsigned checkpoint text"]
     end
     subgraph Planned
-        D["Signed checkpoints and<br/>consistency proofs"]
+        D["Signed checkpoints"]
         E["Write-ahead storage"]
         F["Per-tenant encryption,<br/>tree commits to ciphertext"]
         G["Delete one tenant by<br/>destroying its key"]
@@ -122,7 +183,7 @@ graph LR
         D --> E --> F --> G
         E --> H
     end
-    C --> D
+    J --> D
 ```
 
 Everything in the "Planned" box does not exist yet.

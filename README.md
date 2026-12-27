@@ -80,7 +80,7 @@ Anyone can write an unsigned checkpoint. Sign it, or trust it only as much as th
 
 ## Signing a checkpoint
 
-`tools/checkpoint.py` signs the three lines with an Ed25519 key, in the [C2SP signed note](https://c2sp.org/signed-note) format. The signature covers size and root together.
+`tools/checkpoint.py` signs the three lines with an Ed25519 key, in the [C2SP signed note](https://c2sp.org/signed-note) format. The signature covers size and root together. `verify --origin TEXT` also requires that first line, which matters if one key signs more than one log.
 
 It needs the Python `cryptography` package (tested with 49.0.0). It is the only dependency outside the standard library.
 
@@ -128,6 +128,43 @@ Limits:
 - There is no key rotation and no revocation.
 - There is no witness or cosigning. A key holder can sign two different histories, and one checkpoint will not show it.
 
+## Checked against real logs
+
+The verifiers are also run on proofs made by other people's software. The proofs are saved in `checks/fixtures/`, so the check needs no network.
+
+| Log | What was checked | Fetched |
+|---|---|---|
+| [Rekor](https://rekor.sigstore.dev), the Sigstore log | 30 inclusion proofs (leaf 0 to 248411438, tree of about 248 million) and 12 consistency proofs | 2026-12-27 |
+| [Go checksum database](https://sum.golang.org) | 1 signed tree head of 74993342 records | 2026-12-27 |
+
+```
+$ python3 -B checks/real_logs.py
+real_logs: Rekor (fetched 2026-12-27): 30 inclusion and 12 consistency proofs accepted by Rust and Python
+real_logs: old roots: 7 stated by Rekor, 5 computed by Rust and Python from leaf hashes
+real_logs: Go checksum database (fetched 2026-12-27): signed head of 74993342 records accepted by tools/checkpoint.py, 3 tampered notes and a wrong origin rejected
+ok: 42 real proofs accepted, 1253 tampered variants rejected, by both Rust and Python
+```
+
+Every tampered case is a changed copy of a case that is accepted. If a real proof is rejected, the check fails.
+
+Where the consistency roots come from:
+
+- 7 old roots are stated by Rekor, in an inclusion proof for that exact size.
+- 5 old roots (sizes 1, 2, 3, 4, 8) are computed by our code from the first leaf hashes. These also test our root calculation against Rekor's proof.
+- Every new root is stated by Rekor. The `rootHash` of Rekor's proof endpoint is not used, because it is the root of the current tree, not of the size asked for.
+
+What this shows: our verifiers agree with independent implementations on these proofs.
+
+What it does not show:
+
+- Nothing about our proof generation at these sizes.
+- Nothing about Rattle.
+- The stated sizes are all from the few minutes of the fetch. Old-to-new pairs exist only for the 5 small old sizes.
+- Rekor's own signatures on its tree heads are not checked.
+- The Go head has two signatures. Only the Ed25519 one is checked, not the ML-DSA-44 one.
+
+To refresh the saved proofs, run `python3 tools/fetch_fixtures.py`. It needs `curl` and the network. It stores hashes, indexes and sizes, never Rekor entry bodies.
+
 ## Try it
 
 You need `rustc`, `python3` with `cryptography`, `curl` and `sh`. The OpenSSL test looks for `/opt/homebrew/bin/openssl` and reports a skip without it. Run these from the repository folder. The output below is from macOS with rustc 1.96.0 and Python 3.9.6. Test order and timing vary between runs.
@@ -146,16 +183,16 @@ merkle_ref: ok, 2080 consistency pairs verify and forged history is rejected, 12
 running 16 tests
 test tests::checkpoint_round_trip ... ok
 test tests::one_leaf_tree_is_its_own_root ... ok
-test tests::malformed_checkpoints_are_rejected ... ok
-test tests::sha256_nist_abc ... ok
-test tests::sha256_nist_56_bytes ... ok
 test tests::consistency_edge_cases ... ok
+test tests::malformed_checkpoints_are_rejected ... ok
+test tests::sha256_nist_56_bytes ... ok
 test tests::sha256_nist_empty ... ok
-test tests::tampered_leaf_is_rejected ... ok
-test tests::tampered_proof_step_is_rejected ... ok
+test tests::sha256_nist_abc ... ok
 test tests::rfc_consistency_examples ... ok
-test tests::swapped_roots_are_rejected ... ok
+test tests::tampered_leaf_is_rejected ... ok
 test tests::wrong_index_is_rejected ... ok
+test tests::tampered_proof_step_is_rejected ... ok
+test tests::swapped_roots_are_rejected ... ok
 test tests::seven_leaf_tree_verifies_every_leaf ... ok
 test tests::rewritten_history_is_rejected ... ok
 test compat::every_single_bit_flip_of_one_proof_is_rejected ... ok
@@ -167,6 +204,10 @@ ok: 16 rustc tests passed, 1024 single-bit flips of one proof rejected, 2080 roo
 ok: 2080 consistency proofs and 64 checkpoints identical to checks/merkle_ref.py
 merkle_ref: ok, sizes 1..64, 2080 proofs verify and every tamper is rejected, RFC 2.1.5 example holds, 1024 single-bit flips rejected
 merkle_ref: ok, 2080 consistency pairs verify and forged history is rejected, 1280 single-bit flips rejected, 12 malformed checkpoints rejected
+real_logs: Rekor (fetched 2026-12-27): 30 inclusion and 12 consistency proofs accepted by Rust and Python
+real_logs: old roots: 7 stated by Rekor, 5 computed by Rust and Python from leaf hashes
+real_logs: Go checksum database (fetched 2026-12-27): signed head of 74993342 records accepted by tools/checkpoint.py, 3 tampered notes and a wrong origin rejected
+ok: 42 real proofs accepted, 1253 tampered variants rejected, by both Rust and Python
 test_checkpoint_from_the_rust_code (__main__.EndToEnd) ... ok
 test_c2sp_signed_note_example_verifies (__main__.Library) ... ok
 test_rfc8032_vectors_sign (__main__.Library) ... ok
@@ -175,6 +216,7 @@ test_openssl_verifies_the_raw_signature (__main__.OpenSSL) ... ok
 test_bad_signature_from_the_key_beside_a_good_one (__main__.Rejections) ... ok
 test_changed_body (__main__.Rejections) ... ok
 test_every_single_bit_flip (__main__.Rejections) ... ok
+test_expected_origin (__main__.Rejections) ... ok
 test_missing_blank_line (__main__.Rejections) ... ok
 test_no_signature_from_the_key (__main__.Rejections) ... ok
 test_signed_but_malformed_checkpoint (__main__.Rejections) ... ok
@@ -187,7 +229,7 @@ test_other_signers_are_ignored (__main__.RoundTrip) ... ok
 test_sign_refuses_a_malformed_checkpoint (__main__.RoundTrip) ... ok
 
 ----------------------------------------------------------------------
-Ran 18 tests in 1.969s
+Ran 19 tests in 2.070s
 
 OK
 ok: all checks passed, 0 tests skipped
@@ -242,6 +284,8 @@ These are tests. They try many inputs, not all inputs. The Rust and the Python w
 | Signing tool tests | RFC 8032 tests 1 to 3, the C2SP example note, round trip, each kind of bad note, every single-bit flip of one signed note | `checks/test_checkpoint.py` |
 | OpenSSL | A second program verifies the raw signature over the body | `checks/test_checkpoint.py` |
 | Rust to signed note | A checkpoint from the Rust code is signed and verified, and comes back byte for byte | `checks/test_checkpoint.py` |
+| Real log proofs | 30 inclusion and 12 consistency proofs from Rekor accepted by Rust and Python, tampered copies rejected | `checks/real_logs.py` |
+| Real signed head | The Go checksum database head verifies, changed size, root and origin are rejected | `checks/real_logs.py` |
 | Rattle | Not run | none |
 
 ## Roadmap

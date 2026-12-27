@@ -82,14 +82,52 @@ fn main() {
             println!("{}", line);
         }
     }
+
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    if mode.is_empty() {
+        return;
+    }
+    let out_dir = std::path::PathBuf::from(mode);
+    let mut consistency = String::new();
+    let mut checkpoints = String::new();
+    for n in 1..=64usize {
+        let leaves: Vec<Vec<u8>> = (0..n).map(|i| format!("event {}", i).into_bytes()).collect();
+        let new = merkle_root(&leaves);
+        for m in 1..=n {
+            let old = merkle_root(&leaves[..m]);
+            let proof = consistency_proof(m, &leaves);
+            assert!(verify_consistency(m, n, &proof, &old, &new), "{} {}", m, n);
+            consistency.push_str(&format!("{} {} {} {}", m, n, hex(&old), hex(&new)));
+            for step in &proof {
+                consistency.push(' ');
+                consistency.push_str(&hex(step));
+            }
+            consistency.push('\n');
+        }
+        let text = format_checkpoint("example.com/strongroom", n as u64, &new).unwrap();
+        let parsed = parse_checkpoint(&text).unwrap();
+        assert!(parsed.origin == "example.com/strongroom" && parsed.size == n as u64 && parsed.root == new);
+        checkpoints.push_str(&text);
+    }
+    std::fs::write(out_dir.join("rust_consistency.txt"), consistency).unwrap();
+    std::fs::write(out_dir.join("rust_checkpoints.txt"), checkpoints).unwrap();
 }
 RS
 rustc "$work/dump.rs" -o "$work/dump"
-"$work/dump" > "$work/rust.txt"
+"$work/dump" "$work" > "$work/rust.txt"
 python3 checks/merkle_ref.py --dump > "$work/python.txt"
 diff -u "$work/python.txt" "$work/rust.txt" || { echo "FAIL: Rust output differs from checks/merkle_ref.py"; exit 1; }
+
+python3 checks/merkle_ref.py --dump-consistency > "$work/python_consistency.txt"
+python3 checks/merkle_ref.py --dump-checkpoints > "$work/python_checkpoints.txt"
+diff -u "$work/python_consistency.txt" "$work/rust_consistency.txt" || { echo "FAIL: consistency proofs differ"; exit 1; }
+cmp "$work/python_checkpoints.txt" "$work/rust_checkpoints.txt" || { echo "FAIL: checkpoints differ"; exit 1; }
+python3 checks/merkle_ref.py --check-checkpoints "$work/rust_checkpoints.txt"
 
 passed=$(sed -n 's/.*test result: ok\. \([0-9]*\) passed.*/\1/p' "$work/test_out.txt")
 lines=$(wc -l < "$work/rust.txt" | tr -d ' ')
 flips=$(awk '$1 == 13 && $2 == 5 { print (NF - 3) * 256 }' "$work/rust.txt")
 echo "ok: $passed rustc tests passed, $flips single-bit flips of one proof rejected, $lines roots and proofs identical to checks/merkle_ref.py"
+pairs=$(wc -l < "$work/rust_consistency.txt" | tr -d ' ')
+checkpoints=$(($(wc -l < "$work/rust_checkpoints.txt") / 3))
+echo "ok: $pairs consistency proofs and $checkpoints checkpoints identical to checks/merkle_ref.py"

@@ -58,6 +58,14 @@ def mth(leaves):
     return node_hash(mth(leaves[:k]), mth(leaves[k:]))
 
 
+def mth_of_hashes(hashes):
+    """2.1.1 for a list whose leaf hashes are already known."""
+    if len(hashes) == 1:
+        return hashes[0]
+    k = split(len(hashes))
+    return node_hash(mth_of_hashes(hashes[:k]), mth_of_hashes(hashes[k:]))
+
+
 def root_by_stacking(leaves):
     """2.1.2, the stack algorithm, as a second route to the same root."""
     stack = []

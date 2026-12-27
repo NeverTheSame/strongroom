@@ -7,7 +7,7 @@ exactly three lines. Ed25519 comes from the "cryptography" package.
 
   checkpoint.py keygen --name NAME --out DIR
   checkpoint.py sign --key FILE            < checkpoint > note
-  checkpoint.py verify --pubkey VKEY       < note
+  checkpoint.py verify --pubkey VKEY [--origin TEXT]  < note
 
 The private key file holds the key unencrypted.
 """
@@ -169,9 +169,16 @@ def open_note(note, vkey):
     return body
 
 
-def verify_checkpoint(note, vkey):
+def verify_checkpoint(note, vkey, origin=None):
+    """The body, if signed by vkey and well formed.
+
+    The key name need not equal the body's first line. Give origin to require
+    that line, which matters when one key signs more than one log.
+    """
     body = open_note(note, vkey)
     check_checkpoint(body.decode("utf-8"))
+    if origin is not None and body.decode("utf-8").split("\n")[0] != origin:
+        raise Rejected("origin is not the expected one")
     return body
 
 
@@ -221,6 +228,7 @@ def main(argv=None):
     sign.add_argument("--key", required=True)
     verify = commands.add_parser("verify", help="verify the signed note on stdin")
     verify.add_argument("--pubkey", required=True)
+    verify.add_argument("--origin", help="require this first line in the checkpoint")
     args = parser.parse_args(argv)
 
     try:
@@ -234,7 +242,7 @@ def main(argv=None):
             name, seed = read_key(args.key)
             sys.stdout.buffer.write(sign_note(data, name, seed))
         else:
-            sys.stdout.buffer.write(verify_checkpoint(data, args.pubkey))
+            sys.stdout.buffer.write(verify_checkpoint(data, args.pubkey, args.origin))
     except (Rejected, OSError, UnicodeError) as error:
         print("rejected: %s" % error, file=sys.stderr)
         return 1

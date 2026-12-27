@@ -4,7 +4,8 @@
 # compiled and run as ordinary Rust.
 set -eu
 cd "$(dirname "$0")/.."
-work=$(mktemp -d)
+mkdir -p .scratch
+work=$(mktemp -d "$PWD/.scratch/compat.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 sed '/^#!\[dialect(Rust)\]$/d' src/lib.rt > "$work/lib.rs"
 

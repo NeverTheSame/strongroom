@@ -139,6 +139,12 @@ class Rejections(Base):
         self.rejected(self.note.replace(b"tB1h", b"uB1h"))
         self.rejected(self.note.replace(b"example.com/strongroom\n7", b"example.org/strongroom\n7"))
 
+    def test_expected_origin(self):
+        ok = run(["verify", "--pubkey", self.vkey, "--origin", NAME], self.note)
+        self.assertEqual((ok.returncode, ok.stdout), (0, BODY), ok.stderr)
+        bad = run(["verify", "--pubkey", self.vkey, "--origin", "other.example"], self.note)
+        self.assertEqual((bad.returncode, bad.stdout), (1, b""))
+
     def test_wrong_key(self):
         _, other = cp.keygen(NAME, self.dir)
         self.rejected(self.note, other)
